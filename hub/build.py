@@ -183,6 +183,19 @@ def usd_of(block):
     return None
 
 
+def usd_series(d):
+    """USD price per market: "USD", "USD@<city>" (Yemen), "USD@par" (Syria market)."""
+    out = {}
+    for r in d.get("rows", []):
+        if r.get("code") == "USD":
+            v = r.get("sell") or r.get("mid") or r.get("buy")
+            out["USD@" + r["city"] if r.get("city") else "USD"] = v
+    for r in (d.get("extra") or {}).get("parallel") or []:
+        if r.get("code") == "USD":
+            out["USD@par"] = r.get("sell") or r.get("buy")
+    return {k: v for k, v in out.items() if v}
+
+
 def build_local(prev):
     old = prev.get("local") or {}
     out = {}
@@ -196,13 +209,17 @@ def build_local(prev):
             nu, ou = usd_of(d), (usd_of(o) if o else None)
             if nu and ou and abs(nu / ou - 1) > LOCAL_MAX_JUMP[code] and age_min(o) < 3 * 24 * 60:
                 raise ValueError(f"jump {ou} -> {nu}")
-            hist = list((o or {}).get("hist") or [])
-            if nu:
-                if hist and hist[-1][0] == TODAY:
-                    hist[-1] = [TODAY, nu]
+            ohist = (o or {}).get("hist")
+            ohist = ohist if isinstance(ohist, dict) else {}
+            hist = {}
+            for key, val in usd_series(d).items():
+                h = list(ohist.get(key) or [])
+                if h and h[-1][0] == TODAY:
+                    h[-1] = [TODAY, val]
                 else:
-                    hist.append([TODAY, nu])
-            d["hist"] = hist[-30:]
+                    h.append([TODAY, val])
+                hist[key] = h[-30:]
+            d["hist"] = hist
             d["t"] = NOW_S
             out[code] = d
         except Exception as e:
