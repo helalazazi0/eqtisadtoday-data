@@ -172,7 +172,8 @@ def build_fx(prev):
 
 
 # ------------------------------------------------------------------ local (parallel / official)
-LOCAL_MAX_JUMP = {"YER": 0.08, "TRY": 0.05, "SYP": 0.08, "EGP": 0.06, "SDG": 0.12}
+LOCAL_MAX_JUMP = {"YER": 0.08, "TRY": 0.05, "SYP": 0.08, "EGP": 0.06, "SDG": 0.12,
+                  "IQD": 0.25, "LYD": 0.15, "TND": 0.06, "DZD": 0.06, "MAD": 0.06}
 LOCAL_EVERY_MIN = 120
 
 
@@ -199,7 +200,7 @@ def usd_series(d):
 def build_local(prev):
     old = prev.get("local") or {}
     out = {}
-    for code in ("YER", "SDG", "SYP", "EGP", "TRY"):
+    for code in LOCAL_MAX_JUMP:
         o = old.get(code)
         if o and age_min(o) < LOCAL_EVERY_MIN:
             out[code] = o

@@ -7,6 +7,7 @@ Numbers are floats. A fetcher raises on failure; run.py skips that currency.
 import html
 import json
 import re
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -139,6 +140,11 @@ def sudan():
             ("اليورو", "اليورو", "EUR"), ("الإسترليني", "الجنيه الإسترليني", "GBP"), ("الجنيه المصري", "الجنيه المصري", "EGP")]
     rows = []
     for key, lab, code in want:
+        # The site shows "الدولار شراء 12,405 بيع 13,081 ▲0.3٪"; until December 2026 it showed one price.
+        m = re.search(r"(?<![\u0600-\u06FF])" + re.escape(key) + r"\s+شراء\s+([\d.,]+)\s+بيع\s+([\d.,]+)", t)
+        if m:
+            rows.append({"label": lab, "code": code, "buy": num(m.group(1)), "sell": num(m.group(2))})
+            continue
         m = re.search(r"(?<![\u0600-\u06FF])" + re.escape(key) + r"\s+([\d.,]+)\s+[▲▼]", t)
         if m:
             rows.append({"label": lab, "code": code, "mid": num(m.group(1))})
@@ -153,6 +159,121 @@ def sudan():
     except Exception:
         pass
     return {"source": "Rate Sudan (السوق الموازي وأسعار البنوك المنشورة)", "source_url": "https://www.ratesudan.com/", "rows": rows, "extra": {"banks": banks}}
+
+
+# ---------------- Iraq: CBI official price + Baghdad market (Shafaq News) ----------------
+# The CBI price is a fixed decision, not a daily bulletin, and the auction page on cbi.iq
+# stopped updating in 2025. Change the two values below when the CBI announces a new price.
+IQD_OFFICIAL = 1520.0            # selling price to the public
+IQD_OFFICIAL_SINCE = "2026-10-07"
+
+
+def iraq():
+    out = {"source": "البنك المركزي العراقي (سعر البيع للجمهور)", "source_url": "https://cbi.iq/", "as_of": IQD_OFFICIAL_SINCE,
+           "rows": [{"label": "الدولار الأمريكي", "code": "USD", "mid": IQD_OFFICIAL}]}
+    try:
+        rows, day = iraq_market()
+        out["extra"] = {"parallel": rows, "parallel_source": "أسواق بغداد، وكالة شفق نيوز", "parallel_url": "https://shafaq.com/ar", "parallel_as_of": day}
+    except Exception as e:
+        print("iraq market failed:", str(e)[:150])
+    return out
+
+
+def iraq_market():
+    """Exchange shops in Baghdad, from the newest Shafaq News report (prices are per 100 dollars)."""
+    import datetime as dt
+    page = get("https://shafaq.com/ar/" + urllib.parse.quote("اقتصـاد"))
+    links = [x for x in dict.fromkeys(urllib.parse.unquote(h) for h in re.findall(r'href="(/ar/[^"]+)"', page))
+             if "الدولار" in x and "بغداد" in x]
+    for link in links[:5]:
+        raw = get("https://shafaq.com" + urllib.parse.quote(link))
+        m = re.search(r"(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}", raw)
+        t = text_of(raw).split("أخبار ذات صلة", 1)[0]
+        if not m or "الكفاح" not in t:
+            continue
+        if (dt.datetime.now(dt.timezone.utc).date() - dt.date.fromisoformat(m.group(1))).days > 7:
+            continue
+        seg = t[t.rindex("الكفاح"):]
+        seg = re.split(r"(?:وفي|في|أما في) أربيل", seg, maxsplit=1)[0]
+        sell = re.search(r"البيع\D{0,90}?(\d{3}[,.]?\d{3})", seg)
+        buy = re.search(r"الشراء\D{0,60}?(\d{3}[,.]?\d{3})", seg)
+        if not sell or not buy:
+            continue
+        b, s = (float(re.sub(r"\D", "", x.group(1))) / 100 for x in (buy, sell))
+        if 1200 < b <= s < 3000 and s / b < 1.03:
+            return [{"label": "الدولار الأمريكي", "code": "USD", "buy": b, "sell": s}], m.group(1)
+    raise ValueError("no recent Baghdad report")
+
+
+# ---------------- Libya: Central Bank of Libya ----------------
+def libya():
+    url = "https://cbl.gov.ly/currency-exchange-rates/"
+    t = text_of(get(url, timeout=60))
+    want = {"الدولار الأمريكي": "USD", "اليورو": "EUR", "الجنيه الاسترليني": "GBP", "الريال السعودي": "SAR", "الدرهم الاماراتي": "AED", "الدينار التونسي": "TND"}
+    names = {"USD": "الدولار الأمريكي", "EUR": "اليورو", "GBP": "الجنيه الإسترليني", "SAR": "الريال السعودي", "AED": "الدرهم الإماراتي", "TND": "الدينار التونسي"}
+    rows, day = [], None
+    for d, cur, unit, sell, buy in re.findall(
+            r"التاريخ: (\S+) العملة: (.+?) الوحدة: (.+?) المتوسط: [\d.,]+ د\.ل بيع: ([\d.,]+) د\.ل شراء: ([\d.,]+)", t):
+        code = want.get(cur)
+        if code and "واحد" in unit and not any(r["code"] == code for r in rows):
+            day = day or d
+            rows.append({"label": names[code], "code": code, "buy": num(buy), "sell": num(sell)})
+    return _checked({"source": "مصرف ليبيا المركزي", "source_url": url, "as_of": day, "rows": rows}, 3, 20)
+
+
+# ---------------- Tunisia, Algeria, Morocco: central bank reference rates ----------------
+_NAMES = {"USD": "الدولار الأمريكي", "EUR": "اليورو", "GBP": "الجنيه الإسترليني", "SAR": "الريال السعودي",
+          "AED": "الدرهم الإماراتي", "KWD": "الدينار الكويتي", "QAR": "الريال القطري"}
+
+
+def _comma(s):
+    return float(s.replace(" ", "").replace(",", "."))
+
+
+def _checked(d, lo, hi):
+    """Reject a page whose layout changed: the dollar must be present and in a sane range."""
+    usd = next((r.get("sell") or r.get("mid") for r in d["rows"] if r["code"] == "USD"), None)
+    if not usd or not lo < usd < hi:
+        raise ValueError(f"bad USD {usd} from {d['source_url']}")
+    return d
+
+
+def tunisia():
+    url = "https://www.bct.gov.tn/bct/siteprod/cours.jsp"
+    seg = text_of(get(url, timeout=60)).split("Monnaie Sigle", 1)
+    day = re.findall(r"(\d{2})/(\d{2})/(\d{4})", seg[0])
+    body = seg[1].split("Monnaie Sigle", 1)[0]
+    rows = []
+    for code, lab in _NAMES.items():
+        m = re.search(rf"\b{code} (\d+) (\d+,\d+)", body)
+        if m:
+            rows.append({"label": lab, "code": code, "mid": round(_comma(m.group(2)) / int(m.group(1)), 5)})
+    return _checked({"source": "البنك المركزي التونسي", "source_url": url, "as_of": "-".join(reversed(day[-1])) if day else None, "rows": rows}, 1.5, 8)
+
+
+def algeria():
+    url = "https://www.bank-of-algeria.dz/taux-de-change-journalier/"
+    t = text_of(get(url, timeout=60))
+    m = re.search(r"(\d{2})-(\d{2})-(\d{4}) ((?:[A-Z]{3} [\d.]+ ){5,})", t)
+    rates = dict(re.findall(r"([A-Z]{3}) ([\d.]+)", m.group(4)))
+    if float(rates["JPY"]) < 10:
+        raise ValueError("units changed")
+    rows = [{"label": lab, "code": c, "mid": float(rates[c])} for c, lab in _NAMES.items() if c in rates]
+    return _checked({"source": "بنك الجزائر", "source_url": url, "as_of": f"{m.group(3)}-{m.group(2)}-{m.group(1)}", "rows": rows}, 80, 300)
+
+
+def morocco():
+    url = "https://www.bkam.ma/Marches/Principaux-indicateurs/Marche-des-changes/Cours-de-change/Cours-de-reference"
+    seg = text_of(get(url, timeout=60)).split("Moyen Moyen", 1)
+    day = re.findall(r"(\d{2})/(\d{2})/(\d{4})", seg[0][-60:])
+    keys = {"USD": "DOLLAR U.S.A.", "EUR": "EURO", "GBP": "LIVRE STERLING", "SAR": "RIYAL SAOUDIEN", "AED": "DIRHAM E.A.U.",
+            "KWD": "DINAR KOWEITIEN", "QAR": "RIYAL QATARI"}
+    rows = []
+    for code, key in keys.items():
+        m = re.search(r"\b(\d+) " + re.escape(key) + r" (\d+,\d+)", seg[1])
+        if m:
+            rows.append({"label": _NAMES[code], "code": code, "mid": round(_comma(m.group(2)) / int(m.group(1)), 5)})
+    return _checked({"source": "بنك المغرب", "source_url": url, "as_of": "-".join(reversed(day[0])) if day else None, "rows": rows}, 5, 20)
 
 
 # ---------------- Gold & silver: global spot (gold-api.com, free) ----------------
@@ -178,4 +299,5 @@ def oil():
     return {"source": "عقود النفط والغاز الآجلة (بيانات Yahoo Finance)", "source_url": "https://finance.yahoo.com/commodities/", "rows": rows}
 
 
-FETCHERS = {"YER": yemen, "TRY": turkey, "SYP": syria, "EGP": egypt, "SDG": sudan, "GOLD": gold, "OIL": oil}
+FETCHERS = {"YER": yemen, "TRY": turkey, "SYP": syria, "EGP": egypt, "SDG": sudan, "IQD": iraq, "LYD": libya,
+            "TND": tunisia, "DZD": algeria, "MAD": morocco, "GOLD": gold, "OIL": oil}
