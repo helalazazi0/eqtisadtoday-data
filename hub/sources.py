@@ -7,19 +7,21 @@ Numbers are floats. A fetcher raises on failure; run.py skips that currency.
 import html
 import json
 import re
+import ssl
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
 
 
-def get(url, timeout=30, tries=2):
+def get(url, timeout=30, tries=2, context=None):
     import time
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ar,en;q=0.8"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout, context=context) as r:
                 return r.read().decode("utf-8", "replace")
         except Exception as e:
             if i == tries - 1 or getattr(e, "code", 0) in (403, 404):
@@ -253,7 +255,11 @@ def tunisia():
 
 def algeria():
     url = "https://www.bank-of-algeria.dz/taux-de-change-journalier/"
-    t = text_of(get(url, timeout=60))
+    # The bank's server leaves out its intermediate certificate (DigiCert, valid until 2031-03-29),
+    # so it is added here. The chain is still verified up to the trusted root.
+    ctx = ssl.create_default_context()
+    ctx.load_verify_locations(Path(__file__).with_name("digicert_g2_ca1.pem"))
+    t = text_of(get(url, timeout=60, context=ctx))
     m = re.search(r"(\d{2})-(\d{2})-(\d{4}) ((?:[A-Z]{3} [\d.]+ ){5,})", t)
     rates = dict(re.findall(r"([A-Z]{3}) ([\d.]+)", m.group(4)))
     if float(rates["JPY"]) < 10:
