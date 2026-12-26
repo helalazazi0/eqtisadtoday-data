@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>التقويم الاقتصادي اللحظي</title>
+<style>
+  html,body{margin:0;height:100%;background:#fff;font-family:sans-serif}
+  iframe{border:0;width:100%;height:calc(100% - 28px);display:block}
+  .by{height:28px;line-height:28px;text-align:center;font-size:12px;color:#555}
+  .by a{color:#23B223;text-decoration:none}
+</style>
+</head>
+<body>
+<iframe id="cal" src="https://sslecal2.investing.com?columns=exc_flags,exc_currency,exc_importance,exc_actual,exc_forecast,exc_previous&features=datepicker,timezone,filters&countries=25,32,6,37,72,22,17,39,14,10,35,43,56,36,110,11,26,12,4,5&calType=day&timeZone=63&lang=3" allowtransparency="true"></iframe>
+<div class="by">التقويم الاقتصادي اللحظي مقدَّم من <a href="https://sa.investing.com/" target="_blank" rel="nofollow">Investing.com</a></div>
+<script>
+// The app opens calendar.html?lang=en when its language is English.
+if (new URLSearchParams(location.search).get('lang') === 'en') {
+  document.documentElement.lang = 'en'; document.documentElement.dir = 'ltr';
+  document.title = 'Live economic calendar';
+  var f = document.getElementById('cal'); f.src = f.src.replace('lang=3', 'lang=1');
+  document.querySelector('.by').firstChild.textContent = 'Live economic calendar by ';
+}
+</script>
+</body>
+</html>
