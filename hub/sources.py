@@ -105,7 +105,7 @@ def syria_parallel():
     seg = t.split("العملة شراء مبيع التغير", 1)[1][:900]
     names = {"USD": "الدولار الأمريكي", "EUR": "اليورو", "TRY": "الليرة التركية", "SAR": "الريال السعودي", "AED": "الدرهم الإماراتي", "EGP": "الجنيه المصري"}
     rows = []
-    for code, buy, sell in re.findall(r"([A-Z]{3}) [A-Z]{3} [\u0600-\u06FF ]+? ([\d.,]+) ([\d.,]+) -?[\d.]+%", seg):
+    for code, buy, sell in re.findall(r"([A-Z]{3}) [A-Z]{3} [\u0600-\u06FF ]+? ([\d.,]+) ([\d.,]+) [+-]?[\d.]+%", seg):
         if code in names:
             rows.append({"label": names[code], "code": code, "buy": num(buy), "sell": num(sell)})
     if not any(r["code"] == "USD" for r in rows):
